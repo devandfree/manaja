@@ -1,0 +1,6 @@
+{
+  "name": "Kypilot Ind.",
+  "description": "Plateforme SaaS de gestion d'activité pour professionnels indépendants : CRM, devis, missions, tâches, suivi du temps, facturation, dépenses, contrats, documents, collaborateurs, portail client et assistant IA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

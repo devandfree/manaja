@@ -1,0 +1,195 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: var(--kp-canvas);
+  --color-surface: var(--kp-surface);
+  --color-subtle: var(--kp-subtle);
+  --color-hairline: var(--kp-border);
+  --color-ink: var(--kp-ink);
+  --color-ink-secondary: var(--kp-ink-secondary);
+  --color-ink-muted: var(--kp-ink-muted);
+  --color-brand: #6B6BE8;
+  --color-brand-hover: #5A5AD6;
+  --color-navy: #1A173B;
+}
+
+:root {
+  --kp-outer: #ECEDFA;
+  --kp-canvas: #F8F9FD;
+  --kp-surface: #FFFFFF;
+  --kp-surface-elevated: #FFFFFF;
+  --kp-subtle: #F2F2FD;
+  --kp-input: #FFFFFF;
+  --kp-border: #E8E9F4;
+  --kp-border-strong: #D4D6EA;
+  --kp-ink: #1A173B;
+  --kp-ink-secondary: #4E4D6B;
+  --kp-ink-muted: #7C7B96;
+  --kp-accent: #6B6BE8;
+  --kp-accent-hover: #5858D6;
+  --kp-accent-soft: #EFEFFD;
+  --kp-accent-ink: #4A4AC4;
+  --kp-navy: #1A173B;
+  --kp-navy-hover: #272356;
+  --kp-rail: #6B6BE8;
+  --kp-teal: #4E9F8B;
+  --kp-teal-soft: #E5F5F0;
+  --kp-teal-ink: #1F6E57;
+  --kp-berry: #8B354B;
+  --kp-coral-soft: #FCECEC;
+  --kp-coral-ink: #B33B46;
+  --kp-shadow: 0 12px 32px -14px rgba(74, 72, 138, 0.14), 0 2px 8px -2px rgba(26, 23, 59, 0.04);
+  --kp-shadow-float: 0 18px 40px -16px rgba(63, 61, 130, 0.18), 0 4px 12px -4px rgba(26, 23, 59, 0.06);
+}
+
+.dark {
+  --kp-outer: #0E0D1C;
+  --kp-canvas: #141326;
+  --kp-surface: #1C1B33;
+  --kp-surface-elevated: #232240;
+  --kp-subtle: #262545;
+  --kp-input: #17162B;
+  --kp-border: #2D2B4F;
+  --kp-border-strong: #3E3B6B;
+  --kp-ink: #F2F2FA;
+  --kp-ink-secondary: #BEBDD6;
+  --kp-ink-muted: #8C8AA8;
+  --kp-accent: #7777F2;
+  --kp-accent-hover: #8989F7;
+  --kp-accent-soft: #2A2952;
+  --kp-accent-ink: #B6B6FF;
+  --kp-navy: #F2F2FA;
+  --kp-navy-hover: #FFFFFF;
+  --kp-rail: #5B5BD6;
+  --kp-teal: #5EBBA3;
+  --kp-teal-soft: #1B3632;
+  --kp-teal-ink: #7FE0C5;
+  --kp-berry: #C95E79;
+  --kp-coral-soft: #3B2029;
+  --kp-coral-ink: #F599A1;
+  --kp-shadow: 0 14px 36px -16px rgba(0, 0, 0, 0.55);
+  --kp-shadow-float: 0 22px 48px -18px rgba(0, 0, 0, 0.7);
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--kp-outer);
+    color: var(--kp-ink);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  button,
+  a {
+    cursor: pointer;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.kp-card {
+  background-color: var(--kp-surface);
+  border-radius: 26px;
+  box-shadow: var(--kp-shadow);
+}
+
+.kp-card-float {
+  background-color: var(--kp-surface-elevated);
+  border-radius: 20px;
+  box-shadow: var(--kp-shadow-float);
+}
+
+.kp-card-dashed {
+  background-color: var(--kp-subtle);
+  border-radius: 26px;
+  border: 1.5px dashed var(--kp-border-strong);
+}
+
+.kp-rail-wave {
+  background: linear-gradient(180deg, #7474EC 0%, #6565E5 55%, #5C5CE0 100%);
+  box-shadow: 0 18px 36px -14px rgba(107, 107, 232, 0.45);
+}
+
+.dark .kp-rail-wave {
+  background: linear-gradient(180deg, #6262DC 0%, #5252CB 60%, #4848B8 100%);
+}
+
+/* Smooth subtle scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--kp-border-strong);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--kp-ink-muted);
+}
+
+/* Print layout for quotes and invoices PDF generation */
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  body.printing-document-open > #root {
+    display: none !important;
+  }
+  .print-portal-overlay {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    backdrop-filter: none !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only-sheet {
+    position: static !important;
+    inset: auto !important;
+    width: 100% !important;
+    max-width: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+  }
+}
