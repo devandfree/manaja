@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { and, desc, eq, sql } from 'drizzle-orm';
-import { createServer as createViteServer } from 'vite';
 import { z } from 'zod';
 import { db } from './src/db/index.ts';
 import {
@@ -4722,6 +4721,7 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -4741,7 +4741,11 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+if (process.env.VERCEL !== '1') {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}
+
+export default app;
