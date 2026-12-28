@@ -269,6 +269,37 @@ export const timeEntries = pgTable('time_entries', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const recurringInvoices = pgTable('recurring_invoices', {
+  id: serial('id').primaryKey(),
+  workspaceId: integer('workspace_id')
+    .references(() => workspaces.id, { onDelete: 'cascade' })
+    .notNull(),
+  clientId: integer('client_id')
+    .references(() => clients.id, { onDelete: 'cascade' })
+    .notNull(),
+  missionId: integer('mission_id').references(() => missions.id, {
+    onDelete: 'set null',
+  }),
+  title: text('title').notNull(),
+  frequency: text('frequency').notNull().default('monthly'), // monthly | quarterly | annual
+  startDate: text('start_date').notNull(),
+  nextRunDate: text('next_run_date').notNull(),
+  lastGeneratedDate: text('last_generated_date').notNull().default(''),
+  endDate: text('end_date').notNull().default(''),
+  paymentTermsDays: integer('payment_terms_days').notNull().default(30),
+  isActive: boolean('is_active').notNull().default(true),
+  discountPercent: doublePrecision('discount_percent').notNull().default(0),
+  taxRate: doublePrecision('tax_rate').notNull().default(19.25),
+  subtotalCents: bigint('subtotal_cents', { mode: 'number' }).notNull().default(0),
+  taxCents: bigint('tax_cents', { mode: 'number' }).notNull().default(0),
+  totalCents: bigint('total_cents', { mode: 'number' }).notNull().default(0),
+  items: jsonb('items').$type<LineItem[]>().notNull().default([]),
+  terms: text('terms').notNull().default(''),
+  notes: text('notes').notNull().default(''),
+  generatedCount: integer('generated_count').notNull().default(0),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 export const invoices = pgTable('invoices', {
   id: serial('id').primaryKey(),
   workspaceId: integer('workspace_id')
@@ -281,6 +312,9 @@ export const invoices = pgTable('invoices', {
     onDelete: 'set null',
   }),
   missionId: integer('mission_id').references(() => missions.id, {
+    onDelete: 'set null',
+  }),
+  recurringInvoiceId: integer('recurring_invoice_id').references(() => recurringInvoices.id, {
     onDelete: 'set null',
   }),
   reference: text('reference').notNull(),

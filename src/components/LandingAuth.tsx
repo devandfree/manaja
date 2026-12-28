@@ -1044,7 +1044,7 @@ export function LandingAuth({
                     </h3>
                     {plan.featured && (
                       <span className="text-xs font-semibold text-[#6B6BE8] dark:text-[#A5A5FF]">
-                        {t('Recommandée', 'Recommended')}
+                        {t('Populaire', 'Popular')}
                       </span>
                     )}
                   </div>

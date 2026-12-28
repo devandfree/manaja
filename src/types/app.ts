@@ -280,12 +280,40 @@ export interface TimeEntry {
   createdAt: string;
 }
 
+export type RecurringInvoiceFrequency = 'monthly' | 'quarterly' | 'annual';
+
+export interface RecurringInvoice {
+  id: number;
+  workspaceId: number;
+  clientId: number;
+  missionId: number | null;
+  title: string;
+  frequency: RecurringInvoiceFrequency;
+  startDate: string;
+  nextRunDate: string;
+  lastGeneratedDate: string;
+  endDate: string;
+  paymentTermsDays: number;
+  isActive: boolean;
+  discountPercent: number;
+  taxRate: number;
+  subtotalCents: number;
+  taxCents: number;
+  totalCents: number;
+  items: LineItem[];
+  terms: string;
+  notes: string;
+  generatedCount: number;
+  createdAt: string;
+}
+
 export interface Invoice {
   id: number;
   workspaceId: number;
   clientId: number;
   quoteId: number | null;
   missionId: number | null;
+  recurringInvoiceId?: number | null;
   reference: string;
   type: 'facture' | 'acompte' | 'avoir';
   title: string;
@@ -449,6 +477,7 @@ export interface WorkspaceSnapshot {
   collaborators: Collaborator[];
   tasks: TaskItem[];
   timeEntries: TimeEntry[];
+  recurringInvoices?: RecurringInvoice[];
   invoices: Invoice[];
   payments: Payment[];
   expenses: Expense[];

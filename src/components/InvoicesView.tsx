@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Banknote, Eye, FileMinus, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Banknote, CheckCircle2, Eye, FileMinus, Plus, Repeat, Trash2 } from 'lucide-react';
 import type { Invoice, LineItem, WorkspaceSnapshot } from '../types/app.ts';
 import {
   formatCurrency,
@@ -12,6 +12,7 @@ import { INVOICE_STATUS_I18N, translateStatus, useI18n } from '../lib/i18n.tsx';
 import { api } from '../lib/api.ts';
 import { btnPrimary, btnSecondary, Field, inputCls, Modal } from './ui/Modal.tsx';
 import { DocumentPreview } from './ui/DocumentPreview.tsx';
+import { RecurringInvoicesSection } from './RecurringInvoicesSection.tsx';
 
 export function InvoicesView({
   data,
@@ -21,10 +22,44 @@ export function InvoicesView({
   onRefresh: () => Promise<void>;
 }) {
   const { lang, t } = useI18n();
+  const [activeTab, setActiveTab] = useState<'invoices' | 'recurring'>('invoices');
   const [statusFilter, setStatusFilter] = useState('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [paymentModal, setPaymentModal] = useState<Invoice | null>(null);
   const [previewInvoice, setPreviewInvoice] = useState<Invoice | null>(null);
+  const [autoGenNotice, setAutoGenNotice] = useState(0);
+  const autoCheckedRef = useRef(false);
+
+  const recurringSchedules = data.recurringInvoices ?? [];
+  const draftCount = useMemo(
+    () => data.invoices.filter((inv) => inv.status === 'brouillon').length,
+    [data.invoices],
+  );
+  const dueRecurringCount = useMemo(() => {
+    const today = todayIso();
+    return recurringSchedules.filter((s) => s.isActive && s.nextRunDate <= today).length;
+  }, [recurringSchedules]);
+
+  useEffect(() => {
+    if (autoCheckedRef.current || dueRecurringCount === 0) return;
+    autoCheckedRef.current = true;
+    api
+      .post<{ createdCount: number }>('/api/recurring-invoices/generate-due')
+      .then(async (res) => {
+        if (res.createdCount > 0) {
+          setAutoGenNotice(res.createdCount);
+          await onRefresh();
+        }
+      })
+      .catch(() => {
+        // Silent — user can retry manually from the Récurrences tab
+      });
+  }, [dueRecurringCount, onRefresh]);
+
+  const validateDraft = async (inv: Invoice) => {
+    await api.patch(`/api/invoices/${inv.id}`, { status: 'emise' });
+    await onRefresh();
+  };
 
   const [form, setForm] = useState({
     clientId: data.clients[0]?.id ?? 0,
@@ -140,42 +175,121 @@ export function InvoicesView({
           </h1>
           <p className="mt-1 text-sm text-[var(--kp-ink-muted)]">
             {t(
-              'Numérotation automatique, acomptes, paiements partiels, avoirs et export PDF.',
-              'Automatic numbering, deposits, partial payments, credit notes and PDF export.',
+              'Numérotation automatique, acomptes, avoirs, paiements partiels, factures récurrentes et export PDF.',
+              'Automatic numbering, deposits, credit notes, partial payments, recurring invoices and PDF export.',
             )}
           </p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setForm({
+                ...form,
+                clientId: data.clients[0]?.id ?? 0,
+                title: '',
+                issueDate: todayIso(),
+                dueDate: offsetIso(30),
+                taxRate: String(data.workspace.taxRate),
+                terms:
+                  data.workspace.defaultInvoiceTerms?.trim() ||
+                  t(
+                    'Règlement par virement bancaire à 30 jours.',
+                    'Payment by bank transfer within 30 days.',
+                  ),
+              });
+              setModalOpen(true);
+            }}
+            disabled={data.clients.length === 0}
+            className={btnPrimary}
+          >
+            <Plus className="h-4 w-4" />
+            {t('Nouvelle facture', 'New invoice')}
+          </button>
+        </div>
+      </div>
+
+      {/* Section tabs: Invoices vs Recurring Subscriptions */}
+      <div className="inline-flex items-center gap-1 rounded-2xl border border-[var(--kp-border)] bg-[var(--kp-surface)] p-1 shadow-sm">
         <button
           type="button"
-          onClick={() => {
-            setForm({
-              ...form,
-              clientId: data.clients[0]?.id ?? 0,
-              title: '',
-              issueDate: todayIso(),
-              dueDate: offsetIso(30),
-              taxRate: String(data.workspace.taxRate),
-              terms:
-                data.workspace.defaultInvoiceTerms?.trim() ||
-                t(
-                  'Règlement par virement bancaire à 30 jours.',
-                  'Payment by bank transfer within 30 days.',
-                ),
-            });
-            setModalOpen(true);
-          }}
-          disabled={data.clients.length === 0}
-          className={btnPrimary}
+          onClick={() => setActiveTab('invoices')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-all whitespace-nowrap ${
+            activeTab === 'invoices'
+              ? 'bg-[#6B6BE8] text-white shadow-sm'
+              : 'text-[var(--kp-ink-secondary)] hover:text-[var(--kp-ink)]'
+          }`}
         >
-          <Plus className="h-4 w-4" />
-          {t('Nouvelle facture', 'New invoice')}
+          <span>{t('Factures', 'Invoices')}</span>
+          {draftCount > 0 && (
+            <span className="font-mono text-[11px] opacity-85">({draftCount} {t('br.', 'draft')})</span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('recurring')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-all whitespace-nowrap ${
+            activeTab === 'recurring'
+              ? 'bg-[#6B6BE8] text-white shadow-sm'
+              : 'text-[var(--kp-ink-secondary)] hover:text-[var(--kp-ink)]'
+          }`}
+        >
+          <Repeat className="h-3.5 w-3.5" />
+          <span>{t('Récurrences', 'Recurring')}</span>
+          {recurringSchedules.length > 0 && (
+            <span className="font-mono text-[11px] opacity-85">({recurringSchedules.length})</span>
+          )}
         </button>
       </div>
 
+      {autoGenNotice > 0 && activeTab === 'invoices' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--kp-teal)]/30 bg-[var(--kp-teal-soft)] px-4 py-3 text-xs text-[var(--kp-teal-ink)]">
+          <span className="font-medium">
+            {autoGenNotice === 1
+              ? t(
+                  '1 facture récurrente a été générée en brouillon et attend votre validation.',
+                  '1 recurring invoice draft was generated and is ready for review.',
+                )
+              : t(
+                  `${autoGenNotice} factures récurrentes ont été générées en brouillon et attendent votre validation.`,
+                  `${autoGenNotice} recurring invoice drafts were generated and are ready for review.`,
+                )}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setStatusFilter('brouillon');
+                setAutoGenNotice(0);
+              }}
+              className="font-semibold underline hover:opacity-80"
+            >
+              {t('Voir les brouillons', 'Review drafts')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAutoGenNotice(0)}
+              className="opacity-70 hover:opacity-100"
+            >
+              {t('Masquer', 'Dismiss')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'recurring' ? (
+        <RecurringInvoicesSection
+          data={data}
+          onRefresh={onRefresh}
+          onDraftsGenerated={(count) => setAutoGenNotice(count)}
+        />
+      ) : (
+      <>
       <div className="rounded-[24px] border border-[var(--kp-border)] bg-[var(--kp-surface)] shadow-[var(--kp-shadow)]">
         <div className="flex flex-wrap items-center gap-1 border-b border-[var(--kp-border)] px-5 py-3 text-xs">
           {[
             ['all', t('Toutes', 'All')],
+            ['brouillon', draftCount > 0 ? `${t('Brouillons', 'Drafts')} (${draftCount})` : t('Brouillons', 'Drafts')],
             ['en_retard', t('En retard', 'Overdue')],
             ['partiellement_payee', t('Partielles', 'Partial')],
             ['envoyee', t('Envoyées', 'Sent')],
@@ -214,7 +328,10 @@ export function InvoicesView({
                       <div className="font-mono text-xs font-medium text-[var(--kp-ink)]">
                         {inv.reference}
                       </div>
-                      <div className="text-[11px] text-[var(--kp-ink-muted)]">{invoiceTypeLabel(inv.type)}</div>
+                      <div className="text-[11px] text-[var(--kp-ink-muted)]">
+                        {invoiceTypeLabel(inv.type)}
+                        {inv.recurringInvoiceId ? ` · ${t('Récurrente', 'Recurring')}` : ''}
+                      </div>
                     </td>
                     <td className="px-3 py-3">
                       <div className="text-sm font-medium text-[var(--kp-ink)]">{inv.title}</div>
@@ -247,7 +364,16 @@ export function InvoicesView({
                         >
                           <Eye className="h-3.5 w-3.5" /> PDF
                         </button>
-                        {remaining > 0 && inv.type !== 'avoir' && (
+                        {inv.status === 'brouillon' && (
+                          <button
+                            type="button"
+                            onClick={() => validateDraft(inv)}
+                            className="inline-flex items-center gap-1 font-medium text-[#6B6BE8] dark:text-[#A5A5FF] hover:underline"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" /> {t('Valider', 'Issue')}
+                          </button>
+                        )}
+                        {remaining > 0 && inv.type !== 'avoir' && inv.status !== 'brouillon' && (
                           <button
                             type="button"
                             onClick={() => openPayment(inv)}
@@ -256,7 +382,7 @@ export function InvoicesView({
                             <Banknote className="h-3.5 w-3.5" /> {t('Encaisser', 'Record payment')}
                           </button>
                         )}
-                        {inv.type !== 'avoir' && (
+                        {inv.type !== 'avoir' && inv.status !== 'brouillon' && (
                           <button
                             type="button"
                             onClick={() => createCreditNote(inv)}
@@ -319,6 +445,8 @@ export function InvoicesView({
           </table>
         </div>
       </div>
+      </>
+      )}
 
       {/* Create Invoice Modal */}
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={t('Nouvelle facture', 'New invoice')} size="lg">

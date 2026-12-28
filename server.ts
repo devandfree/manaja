@@ -25,6 +25,7 @@ import {
   notifications,
   payments,
   quotes,
+  recurringInvoices,
   services,
   subscriptionPayments,
   taskFiles,
@@ -1913,6 +1914,498 @@ api.patch('/invoices/:id', async (req: AuthRequest, res: Response) => {
     res.json({ invoice: updated });
   } catch (error) {
     handleError(res, error, 'Impossible de mettre à jour la facture.');
+  }
+});
+
+// ---- RECURRING INVOICES (SUBSCRIPTIONS / RETAINERS) ----
+const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+
+const todayIsoUtc = () => new Date().toISOString().slice(0, 10);
+
+const parseIsoUtcParts = (iso: string): { y: number; m: number; d: number } => {
+  const [yStr, mStr, dStr] = iso.split('-');
+  return {
+    y: Number(yStr) || new Date().getUTCFullYear(),
+    m: Number(mStr) || 1,
+    d: Number(dStr) || 1,
+  };
+};
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+const addDaysToIso = (iso: string, days: number): string => {
+  const { y, m, d } = parseIsoUtcParts(iso);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
+};
+
+const advanceRecurringDate = (
+  iso: string,
+  frequency: 'monthly' | 'quarterly' | 'annual',
+): string => {
+  const { y, m, d } = parseIsoUtcParts(iso);
+  const monthsToAdd = frequency === 'annual' ? 12 : frequency === 'quarterly' ? 3 : 1;
+  const targetTotalMonths = y * 12 + (m - 1) + monthsToAdd;
+  const nextY = Math.floor(targetTotalMonths / 12);
+  const nextM = (targetTotalMonths % 12) + 1;
+  const maxDayInMonth = new Date(Date.UTC(nextY, nextM, 0)).getUTCDate();
+  const nextD = Math.min(d, maxDayInMonth);
+  return `${nextY}-${pad2(nextM)}-${pad2(nextD)}`;
+};
+
+const formatPeriodLabel = (
+  iso: string,
+  frequency: 'monthly' | 'quarterly' | 'annual',
+): string => {
+  const { y, m } = parseIsoUtcParts(iso);
+  if (frequency === 'annual') return String(y);
+  if (frequency === 'quarterly') return `T${Math.floor((m - 1) / 3) + 1} ${y}`;
+  return `${y}-${pad2(m)}`;
+};
+
+const recurringInvoiceSchema = z.object({
+  clientId: z.number().int().positive(),
+  missionId: z.number().int().positive().nullable().optional(),
+  title: z.string().min(1).max(200),
+  frequency: z.enum(['monthly', 'quarterly', 'annual']).default('monthly'),
+  startDate: z.string().regex(isoDateRegex),
+  nextRunDate: z.string().regex(isoDateRegex).optional(),
+  endDate: z
+    .string()
+    .refine((v) => v === '' || isoDateRegex.test(v))
+    .default(''),
+  paymentTermsDays: z.number().int().min(0).max(180).default(30),
+  isActive: z.boolean().default(true),
+  discountPercent: z.number().min(0).max(100).default(0),
+  taxRate: z.number().min(0).max(50).default(19.25),
+  items: z.array(lineItemSchema).min(1).max(50),
+  terms: z.string().max(2000).default(''),
+  notes: z.string().max(2000).default(''),
+});
+
+api.get('/recurring-invoices', async (req: AuthRequest, res: Response) => {
+  try {
+    const rows = await db
+      .select()
+      .from(recurringInvoices)
+      .where(eq(recurringInvoices.workspaceId, req.workspaceId!))
+      .orderBy(desc(recurringInvoices.createdAt));
+    res.json({ recurringInvoices: rows });
+  } catch (error) {
+    handleError(res, error, 'Impossible de charger les factures récurrentes.');
+  }
+});
+
+api.post('/recurring-invoices', async (req: AuthRequest, res: Response) => {
+  try {
+    const parsed = recurringInvoiceSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Données de récurrence invalides.' });
+      return;
+    }
+    const validRefs = await assertWorkspaceDocRefs(
+      req.workspaceId!,
+      parsed.data.clientId,
+      parsed.data.missionId ?? null,
+    );
+    if (!validRefs) {
+      res.status(400).json({ error: 'Client ou mission introuvable dans votre espace.' });
+      return;
+    }
+
+    const totals = computeDocumentTotals(
+      parsed.data.items,
+      parsed.data.discountPercent,
+      parsed.data.taxRate,
+    );
+    const nextRunDate = parsed.data.nextRunDate || parsed.data.startDate;
+
+    const [created] = await db
+      .insert(recurringInvoices)
+      .values({
+        workspaceId: req.workspaceId!,
+        clientId: parsed.data.clientId,
+        missionId: parsed.data.missionId ?? null,
+        title: parsed.data.title.trim(),
+        frequency: parsed.data.frequency,
+        startDate: parsed.data.startDate,
+        nextRunDate,
+        lastGeneratedDate: '',
+        endDate: parsed.data.endDate,
+        paymentTermsDays: parsed.data.paymentTermsDays,
+        isActive: parsed.data.isActive,
+        discountPercent: parsed.data.discountPercent,
+        taxRate: parsed.data.taxRate,
+        items: parsed.data.items,
+        terms: parsed.data.terms,
+        notes: parsed.data.notes,
+        generatedCount: 0,
+        ...totals,
+      })
+      .returning();
+
+    await logActivity(
+      req.workspaceId!,
+      'Facture récurrente programmée',
+      'facture',
+      `${created.title} (${created.frequency})`,
+    );
+    res.status(201).json({ recurringInvoice: created });
+  } catch (error) {
+    handleError(res, error, 'Impossible de créer la facture récurrente.');
+  }
+});
+
+api.patch('/recurring-invoices/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    const id = parseId(req.params.id);
+    const parsed = recurringInvoiceSchema.partial().safeParse(req.body);
+    if (!id || !parsed.success) {
+      res.status(400).json({ error: 'Données invalides.' });
+      return;
+    }
+    const [existing] = await db
+      .select()
+      .from(recurringInvoices)
+      .where(
+        and(eq(recurringInvoices.id, id), eq(recurringInvoices.workspaceId, req.workspaceId!)),
+      )
+      .limit(1);
+    if (!existing) {
+      res.status(404).json({ error: 'Facture récurrente introuvable.' });
+      return;
+    }
+
+    const nextClientId = parsed.data.clientId ?? existing.clientId;
+    const nextMissionId =
+      parsed.data.missionId !== undefined ? parsed.data.missionId : existing.missionId;
+    const validRefs = await assertWorkspaceDocRefs(req.workspaceId!, nextClientId, nextMissionId);
+    if (!validRefs) {
+      res.status(400).json({ error: 'Client ou mission introuvable dans votre espace.' });
+      return;
+    }
+
+    const items = parsed.data.items ?? existing.items;
+    const discountPercent = parsed.data.discountPercent ?? existing.discountPercent;
+    const taxRate = parsed.data.taxRate ?? existing.taxRate;
+    const totals = computeDocumentTotals(items, discountPercent, taxRate);
+
+    const [updated] = await db
+      .update(recurringInvoices)
+      .set({
+        ...parsed.data,
+        ...(parsed.data.title !== undefined ? { title: parsed.data.title.trim() } : {}),
+        ...totals,
+      })
+      .where(
+        and(eq(recurringInvoices.id, id), eq(recurringInvoices.workspaceId, req.workspaceId!)),
+      )
+      .returning();
+
+    res.json({ recurringInvoice: updated });
+  } catch (error) {
+    handleError(res, error, 'Impossible de mettre à jour la facture récurrente.');
+  }
+});
+
+api.delete('/recurring-invoices/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: 'Identifiant invalide.' });
+      return;
+    }
+    const [deleted] = await db
+      .delete(recurringInvoices)
+      .where(
+        and(eq(recurringInvoices.id, id), eq(recurringInvoices.workspaceId, req.workspaceId!)),
+      )
+      .returning();
+    if (!deleted) {
+      res.status(404).json({ error: 'Facture récurrente introuvable.' });
+      return;
+    }
+    await logActivity(req.workspaceId!, 'Facture récurrente supprimée', 'facture', deleted.title);
+    res.json({ ok: true });
+  } catch (error) {
+    handleError(res, error, 'Impossible de supprimer la facture récurrente.');
+  }
+});
+
+api.post('/recurring-invoices/generate-due', async (req: AuthRequest, res: Response) => {
+  try {
+    const workspaceId = req.workspaceId!;
+    const today = todayIsoUtc();
+
+    const createdInvoices = await db.transaction(async (tx) => {
+      const [ws] = await tx
+        .select({ invoicePrefix: workspaces.invoicePrefix })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+        .limit(1);
+      const prefix = ws?.invoicePrefix || 'FAC';
+
+      const dueSchedulesResult = await tx.execute(sql`
+        SELECT id
+        FROM recurring_invoices
+        WHERE workspace_id = ${workspaceId}
+          AND is_active = true
+          AND next_run_date <= ${today}
+        ORDER BY next_run_date ASC, id ASC
+        FOR UPDATE SKIP LOCKED
+      `);
+
+      const dueIds = (dueSchedulesResult.rows ?? [])
+        .map((r) => Number((r as { id: number }).id))
+        .filter((n) => Number.isInteger(n) && n > 0);
+
+      if (dueIds.length === 0) return [];
+
+      const [{ cnt }] = await tx
+        .select({ cnt: sql<number>`count(*)::int` })
+        .from(invoices)
+        .where(eq(invoices.workspaceId, workspaceId));
+      let runningCount = cnt;
+
+      const generated: (typeof invoices.$inferSelect)[] = [];
+
+      for (const schedId of dueIds) {
+        const [schedule] = await tx
+          .select()
+          .from(recurringInvoices)
+          .where(
+            and(
+              eq(recurringInvoices.id, schedId),
+              eq(recurringInvoices.workspaceId, workspaceId),
+            ),
+          )
+          .limit(1);
+        if (!schedule || !schedule.isActive) continue;
+
+        const freq = (
+          schedule.frequency === 'annual' || schedule.frequency === 'quarterly'
+            ? schedule.frequency
+            : 'monthly'
+        ) as 'monthly' | 'quarterly' | 'annual';
+
+        let cursorDate = schedule.nextRunDate;
+        let lastGenerated = schedule.lastGeneratedDate;
+        let countForSchedule = schedule.generatedCount;
+        let stillActive: boolean = schedule.isActive;
+        let safetyIterations = 0;
+
+        while (cursorDate <= today && safetyIterations < 12) {
+          if (schedule.endDate && cursorDate > schedule.endDate) {
+            stillActive = false;
+            break;
+          }
+
+          const totals = computeDocumentTotals(
+            schedule.items,
+            schedule.discountPercent,
+            schedule.taxRate,
+          );
+          const periodLabel = formatPeriodLabel(cursorDate, freq);
+          const dueDate = addDaysToIso(cursorDate, schedule.paymentTermsDays);
+          const ref = nextRefNumber(prefix, runningCount);
+          runningCount += 1;
+
+          const [draft] = await tx
+            .insert(invoices)
+            .values({
+              workspaceId,
+              clientId: schedule.clientId,
+              missionId: schedule.missionId,
+              recurringInvoiceId: schedule.id,
+              reference: ref,
+              type: 'facture',
+              title: `${schedule.title} (${periodLabel})`,
+              status: 'brouillon',
+              issueDate: cursorDate,
+              dueDate,
+              discountPercent: schedule.discountPercent,
+              taxRate: schedule.taxRate,
+              items: schedule.items,
+              terms: schedule.terms,
+              notes: schedule.notes,
+              paidCents: 0,
+              ...totals,
+            })
+            .returning();
+
+          generated.push(draft);
+          lastGenerated = cursorDate;
+          countForSchedule += 1;
+          cursorDate = advanceRecurringDate(cursorDate, freq);
+          safetyIterations += 1;
+
+          if (schedule.endDate && cursorDate > schedule.endDate) {
+            stillActive = false;
+            break;
+          }
+        }
+
+        await tx
+          .update(recurringInvoices)
+          .set({
+            nextRunDate: cursorDate,
+            lastGeneratedDate: lastGenerated,
+            generatedCount: countForSchedule,
+            isActive: stillActive,
+          })
+          .where(
+            and(
+              eq(recurringInvoices.id, schedule.id),
+              eq(recurringInvoices.workspaceId, workspaceId),
+            ),
+          );
+      }
+
+      if (generated.length > 0) {
+        await tx.insert(notifications).values({
+          workspaceId,
+          title:
+            generated.length === 1
+              ? '1 facture récurrente en brouillon'
+              : `${generated.length} factures récurrentes en brouillon`,
+          description:
+            generated.length === 1
+              ? `Le brouillon ${generated[0].reference} est prêt à être vérifié et validé.`
+              : `${generated.length} brouillons ont été générés automatiquement et sont prêts à être validés.`,
+          category: 'facture',
+          isRead: false,
+        });
+      }
+
+      return generated;
+    });
+
+    if (createdInvoices.length > 0) {
+      await logActivity(
+        workspaceId,
+        'Brouillons récurrents générés',
+        'facture',
+        `${createdInvoices.length} brouillon(s)`,
+      );
+    }
+
+    res.json({ createdCount: createdInvoices.length, invoices: createdInvoices });
+  } catch (error) {
+    handleError(res, error, 'Impossible de générer les brouillons dus.');
+  }
+});
+
+api.post('/recurring-invoices/:id/generate', async (req: AuthRequest, res: Response) => {
+  try {
+    const id = parseId(req.params.id);
+    if (!id) {
+      res.status(400).json({ error: 'Identifiant invalide.' });
+      return;
+    }
+    const workspaceId = req.workspaceId!;
+
+    const result = await db.transaction(async (tx) => {
+      const lockRes = await tx.execute(sql`
+        SELECT id
+        FROM recurring_invoices
+        WHERE id = ${id} AND workspace_id = ${workspaceId}
+        FOR UPDATE
+      `);
+      if (!lockRes.rows || lockRes.rows.length === 0) return null;
+
+      const [schedule] = await tx
+        .select()
+        .from(recurringInvoices)
+        .where(
+          and(eq(recurringInvoices.id, id), eq(recurringInvoices.workspaceId, workspaceId)),
+        )
+        .limit(1);
+      if (!schedule) return null;
+
+      const [ws] = await tx
+        .select({ invoicePrefix: workspaces.invoicePrefix })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+        .limit(1);
+      const prefix = ws?.invoicePrefix || 'FAC';
+
+      const [{ cnt }] = await tx
+        .select({ cnt: sql<number>`count(*)::int` })
+        .from(invoices)
+        .where(eq(invoices.workspaceId, workspaceId));
+
+      const freq = (
+        schedule.frequency === 'annual' || schedule.frequency === 'quarterly'
+          ? schedule.frequency
+          : 'monthly'
+      ) as 'monthly' | 'quarterly' | 'annual';
+
+      const issueDate = schedule.nextRunDate || todayIsoUtc();
+      const dueDate = addDaysToIso(issueDate, schedule.paymentTermsDays);
+      const periodLabel = formatPeriodLabel(issueDate, freq);
+      const totals = computeDocumentTotals(
+        schedule.items,
+        schedule.discountPercent,
+        schedule.taxRate,
+      );
+
+      const [draft] = await tx
+        .insert(invoices)
+        .values({
+          workspaceId,
+          clientId: schedule.clientId,
+          missionId: schedule.missionId,
+          recurringInvoiceId: schedule.id,
+          reference: nextRefNumber(prefix, cnt),
+          type: 'facture',
+          title: `${schedule.title} (${periodLabel})`,
+          status: 'brouillon',
+          issueDate,
+          dueDate,
+          discountPercent: schedule.discountPercent,
+          taxRate: schedule.taxRate,
+          items: schedule.items,
+          terms: schedule.terms,
+          notes: schedule.notes,
+          paidCents: 0,
+          ...totals,
+        })
+        .returning();
+
+      const nextDate = advanceRecurringDate(issueDate, freq);
+      const stillActive =
+        schedule.endDate && nextDate > schedule.endDate ? false : schedule.isActive;
+
+      const [updatedSchedule] = await tx
+        .update(recurringInvoices)
+        .set({
+          nextRunDate: nextDate,
+          lastGeneratedDate: issueDate,
+          generatedCount: schedule.generatedCount + 1,
+          isActive: stillActive,
+        })
+        .where(
+          and(eq(recurringInvoices.id, schedule.id), eq(recurringInvoices.workspaceId, workspaceId)),
+        )
+        .returning();
+
+      return { invoice: draft, recurringInvoice: updatedSchedule };
+    });
+
+    if (!result) {
+      res.status(404).json({ error: 'Facture récurrente introuvable.' });
+      return;
+    }
+
+    await logActivity(
+      workspaceId,
+      'Brouillon récurrent généré',
+      'facture',
+      `${result.invoice.reference} — ${result.invoice.title}`,
+    );
+    res.status(201).json(result);
+  } catch (error) {
+    handleError(res, error, 'Impossible de générer la facture brouillon.');
   }
 });
 

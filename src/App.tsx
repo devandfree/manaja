@@ -293,12 +293,45 @@ export default function App() {
     return <PublicPortalView token={portalToken} />;
   }
 
-  if (!authReady) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--kp-outer)] text-sm text-[var(--kp-ink-muted)]">
-        {t('Initialisation de Manaja…', 'Initializing Manaja…')}
+  const renderBrandLoader = (message: string) => (
+    <div
+      className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-hidden bg-[var(--kp-canvas)] px-6 text-center transition-colors duration-200"
+      role="status"
+      aria-live="polite"
+    >
+      <div
+        className="pointer-events-none absolute h-72 w-72 rounded-full bg-[#6B6BE8]/15 blur-3xl dark:bg-[#6B6BE8]/20"
+        aria-hidden="true"
+      />
+      <div className="relative flex flex-col items-center">
+        <div className="relative flex h-24 w-24 items-center justify-center">
+          <span
+            className="absolute inset-0 rounded-full border-2 border-[var(--kp-border)] border-t-[#6B6BE8] dark:border-t-[#A5A5FF] animate-spin"
+            aria-hidden="true"
+          />
+          <img
+            src="/favicon.ico"
+            alt="Manaja"
+            className="kp-loader-logo h-14 w-14 rounded-2xl object-cover shadow-[0_12px_28px_-10px_rgba(107,107,232,0.5)]"
+          />
+        </div>
+
+        <div className="mt-5 font-display text-2xl font-bold tracking-tight text-[var(--kp-ink)]">
+          Manaja
+        </div>
+        <div className="text-[11px] font-medium text-[var(--kp-ink-muted)]">by Kyrosoft</div>
+
+        <div className="mt-6 h-1 w-44 overflow-hidden rounded-full bg-[var(--kp-border)]">
+          <div className="kp-loader-bar h-full w-2/5 rounded-full bg-[#6B6BE8] dark:bg-[#8E8EFF]" />
+        </div>
+
+        <p className="mt-4 text-xs font-medium text-[var(--kp-ink-secondary)]">{message}</p>
       </div>
-    );
+    </div>
+  );
+
+  if (!authReady) {
+    return renderBrandLoader(t('Initialisation de Manaja…', 'Initializing Manaja…'));
   }
 
   if (!authUser) {
@@ -306,10 +339,8 @@ export default function App() {
   }
 
   if (!data && loadingData) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--kp-outer)] text-sm text-[var(--kp-ink-muted)]">
-        {t('Chargement de votre espace professionnel…', 'Loading your workspace…')}
-      </div>
+    return renderBrandLoader(
+      t('Ouverture de votre espace de travail…', 'Opening your workspace…'),
     );
   }
 
@@ -756,14 +787,21 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => navigate('dashboard')}
-                className="text-left"
+                className="flex items-center gap-3 text-left"
               >
-                <div className="font-display text-lg font-bold leading-tight tracking-tight text-[var(--kp-ink)]">
-                  Manaja
-                </div>
-                <div className="text-[10px] font-medium text-[var(--kp-ink-muted)]">
-                  by Kyrosoft
-                </div>
+                <img
+                  src="/favicon.ico"
+                  alt="Manaja"
+                  className="h-9 w-9 shrink-0 rounded-xl object-cover shadow-sm"
+                />
+                <span className="flex flex-col leading-tight">
+                  <span className="font-display text-lg font-bold tracking-tight text-[var(--kp-ink)] whitespace-nowrap">
+                    Manaja
+                  </span>
+                  <span className="text-[10px] font-medium text-[var(--kp-ink-muted)] whitespace-nowrap">
+                    by Kyrosoft
+                  </span>
+                </span>
               </button>
               <button
                 type="button"
